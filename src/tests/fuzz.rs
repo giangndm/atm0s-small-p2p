@@ -862,7 +862,7 @@ async fn run_random_adversarial_node_fuzz(profile: FuzzNetworkProfile) {
             continue;
         }
 
-        match rng.gen_range(0..19) {
+        match rng.gen_range(0..20) {
             0 => {
                 if let (Some(from_node), Some(to_node)) = (&nodes[from], &nodes[to]) {
                     from_node.requester.try_connect(to_node.addr.clone());
@@ -987,6 +987,21 @@ async fn run_random_adversarial_node_fuzz(profile: FuzzNetworkProfile) {
                     if let Some(conn) = from_node.ctx.conns().into_iter().next() {
                         let payload = vec![rng.gen::<u8>(); 70_000];
                         let _ = conn.try_send(PeerMessage::Unicast(PeerId::from(999_998), to_node.addr.peer_id(), P2pServiceId::from(0), payload));
+                    }
+                }
+            }
+            18 => {
+                if let (Some(from_node), Some(_to_node)) = (&nodes[from], &nodes[to]) {
+                    if let Some(conn) = from_node.ctx.conns().into_iter().next() {
+                        let drift_ms = rng.gen_range(1000..60000);
+                        let future_ts = crate::now_ms() + drift_ms;
+                        let sync_peer = PeerId::from(rng.gen_range(100_000..200_000));
+                        let sync_addr = crate::PeerAddress::new(sync_peer, crate::NetworkAddress::from("127.0.0.1:9099".parse::<std::net::SocketAddr>().unwrap()));
+                        let sync_msg = PeerMessage::Sync {
+                            route: crate::router::RouterTableSync(vec![]),
+                            advertise: crate::discovery::PeerDiscoverySync(vec![(sync_peer, future_ts, sync_addr.network_address().clone())]),
+                        };
+                        let _ = conn.try_send(sync_msg);
                     }
                 }
             }
