@@ -35,7 +35,7 @@ impl From<(u8, u16)> for PathMetric {
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RouterTableSync(Vec<(PeerId, PathMetric)>);
+pub struct RouterTableSync(pub(crate) Vec<(PeerId, PathMetric)>);
 
 #[derive(Debug, Default)]
 struct PeerMemory {

@@ -11,21 +11,56 @@ const MAX_SYNC_ENTRIES: usize = 1024;
 const MAX_STOPPED_TOMBSTONES: usize = 10_000;
 
 fn timestamp_is_live(timestamp: u64, now_ms: u64) -> bool {
-    timestamp <= now_ms && timestamp.checked_add(TIMEOUT_AFTER).is_some_and(|expires_at| expires_at > now_ms)
+    // Tolerate clock drift by allowing timestamps up to 60 seconds in the future
+    let max_future_time = now_ms.saturating_add(60_000);
+    timestamp <= max_future_time && timestamp.checked_add(TIMEOUT_AFTER).is_some_and(|expires_at| expires_at > now_ms)
 }
 
 fn is_dialable_advertise_address(address: &NetworkAddress) -> bool {
     !address.ip().is_unspecified() && address.port() != 0
 }
 
+/// Timestamp representing the remote node's clock time when the peer was last updated (remote timestamp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct UpdatedTs(pub(crate) u64);
+
+impl std::ops::Deref for UpdatedTs {
+    type Target = u64;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<u64> for UpdatedTs {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ReceivedTs(pub(crate) u64);
+
+impl std::ops::Deref for ReceivedTs {
+    type Target = u64;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<u64> for ReceivedTs {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PeerDiscoverySync(Vec<(PeerId, u64, NetworkAddress)>);
+pub struct PeerDiscoverySync(pub(crate) Vec<(PeerId, u64, NetworkAddress)>);
 
 #[derive(Debug, Default)]
 pub struct PeerDiscovery {
     seeds: Vec<PeerAddress>,
     local: Option<(PeerId, NetworkAddress)>,
-    remotes: BTreeMap<PeerId, (u64, NetworkAddress)>,
+    remotes: BTreeMap<PeerId, (UpdatedTs, ReceivedTs, NetworkAddress)>,
     stopped: BTreeMap<PeerId, u64>,
 }
 
@@ -52,8 +87,8 @@ impl PeerDiscovery {
 
     pub fn clear_timeout(&mut self, now_ms: u64) -> Vec<PeerId> {
         let mut expired = Vec::new();
-        self.remotes.retain(|peer, (last_updated, _addr)| {
-            if timestamp_is_live(*last_updated, now_ms) {
+        self.remotes.retain(|peer, (_, received_at, _addr)| {
+            if now_ms.saturating_sub(received_at.0) < TIMEOUT_AFTER {
                 true
             } else {
                 log::info!("[PeerDiscovery] remove timeout {peer}");
@@ -104,11 +139,11 @@ impl PeerDiscovery {
             .filter(move |seed| seen_seed_peers.insert(seed.peer_id()))
             .map(|seed| (seed.peer_id(), now_ms, seed.network_address().clone()));
         let local = self.local.iter().filter(|(p, _addr)| p != dest).map(|(p, addr)| (*p, now_ms, addr.clone()));
-        let remotes = self.remotes.iter().filter(|(k, _)| !dest.eq(k)).map(|(k, (v1, v2))| (*k, *v1, v2.clone()));
+        let remotes = self.remotes.iter().filter(|(k, _)| !dest.eq(k)).map(|(k, (v1, _, v2))| (*k, v1.0, v2.clone()));
         PeerDiscoverySync(seeds.chain(local).chain(remotes).take(MAX_SYNC_ENTRIES).collect::<Vec<_>>())
     }
 
-    pub fn apply_sync(&mut self, _now_ms: u64, sync: PeerDiscoverySync) {
+    pub fn apply_sync(&mut self, now_ms: u64, sync: PeerDiscoverySync) {
         log::debug!("[PeerDiscovery] apply sync with {} addrs", sync.0.len());
         for (peer, last_updated, address) in sync.0.into_iter() {
             if self.local.as_ref().is_some_and(|(local_peer, _)| *local_peer == peer) {
@@ -127,9 +162,9 @@ impl PeerDiscovery {
             }
 
             match self.remotes.get(&peer) {
-                Some((existing_updated, _)) if *existing_updated >= last_updated => {}
+                Some((existing_updated, _, _)) if existing_updated.0 >= last_updated => {}
                 _ => {
-                    if self.remotes.insert(peer, (last_updated, address)).is_none() {
+                    if self.remotes.insert(peer, (last_updated.into(), now_ms.into(), address)).is_none() {
                         log::info!("[PeerDiscovery] added new peer {peer}");
                     }
                 }
@@ -140,7 +175,7 @@ impl PeerDiscovery {
         let local_peer = self.local.as_ref().map(|(peer, _)| *peer);
         self.remotes
             .iter()
-            .map(|(p, (_, a))| PeerAddress(*p, a.clone()))
+            .map(|(p, (_, _, a))| PeerAddress(*p, a.clone()))
             .chain(self.seeds.iter().filter(move |seed| Some(seed.peer_id()) != local_peer).cloned())
     }
 }
@@ -433,7 +468,7 @@ mod test {
 
         assert_eq!(discovery.remotes().collect::<Vec<_>>(), vec![peer1_addr]);
 
-        assert_eq!(discovery.clear_timeout(TIMEOUT_AFTER + 90), vec![peer1]);
+        assert_eq!(discovery.clear_timeout(TIMEOUT_AFTER + 100), vec![peer1]);
 
         assert_eq!(discovery.remotes().next(), None);
     }
