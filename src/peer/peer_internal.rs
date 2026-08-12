@@ -41,7 +41,7 @@ use crate::{
 
 use super::PeerConnectionControl;
 
-const OPEN_BI_TIMEOUT: Duration = Duration::from_secs(2);
+const OPEN_BI_TIMEOUT: Duration = Duration::from_secs(6);
 const ACCEPT_BI_INITIAL_REQ_TIMEOUT: Duration = Duration::from_secs(5);
 const ACCEPT_BI_RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_PENDING_ACCEPT_BI: usize = 16;
