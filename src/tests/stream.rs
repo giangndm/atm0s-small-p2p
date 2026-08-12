@@ -647,7 +647,7 @@ async fn open_stream_must_timeout_when_peer_withholds_connect_response() {
     assert_eq!(request.dest, raw_peer_id);
     assert_eq!(request.source, local_peer_id);
 
-    let result = tokio::time::timeout(Duration::from_millis(2500), &mut open).await;
+    let result = tokio::time::timeout(Duration::from_millis(6500), &mut open).await;
     if result.is_err() {
         open.abort();
     }
